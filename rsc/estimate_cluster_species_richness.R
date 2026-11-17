@@ -32,7 +32,11 @@ half_decay_distance <- log(0.5) / (-C)
 # Load data
 rsdd::dataset("gbif-powo_raw")
 taxon_tab <- rsdd::taxa()
-f_out <- file.path(lud11, "poppman/tmp", "biome_cluster_species_richness.csv")
+f_out <- file.path(
+  lud11,
+  "poppman/data/bir/dat/lud11/biomes/olson/intermediate_data",
+  "biome_cluster_species_richness.csv"
+  )
 
 # Load frequency table
 if (!file.exists(f_native)) {

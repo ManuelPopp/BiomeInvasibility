@@ -129,6 +129,10 @@ f_est_div <- file.path( # Species richness estimates
   dir_imeb, "biome_species_richness.csv"
   )
 
+f_est_clust_div <- file.path( # Species richness estimates for patch clusters
+  dir_imeb, "biome_cluster_species_richness.csv"
+)
+
 f_env_dat <- file.path( # Environmental data
   dir_imeb, "biomes_env.rds"
 )
@@ -782,6 +786,12 @@ if (!"gift_nat_centroid" %in% names(biomes) | recompute) {
 #>-----------------------------------------------------------------------------<
 #> Add species richness estimates, climate stability, sampling effort, etc
 est_div <- read.csv(f_est_div)
+est_clust_div <- read.csv(f_est_clust_div) %>%
+  dplyr::rename(
+    clusterRichnessRaw = speciesRichnessRaw,
+    clusterRichnessBa = speciesRichnessBa,
+    clusterRichnessBaSE = speciesRichnessBaSE
+  )
 spl_eff <- read.csv(f_spl_eft)
 hum_mod <- read.csv(f_hum_mod)
 road_dns <- read.csv(f_road_dns)
@@ -813,6 +823,7 @@ biomes <- terra::vect(f_bfullinfo) %>%
     )
   ) %>%
   terra::merge(est_div, by = "ID", all.x = TRUE) %>%
+  terra::merge(est_clust_div, by = "ID", all.x = TRUE) %>%
   terra::merge(spl_eff, by = "ID", all.x = TRUE) %>%
   terra::merge(hum_mod, by = "ID", all.x = TRUE) %>%
   terra::merge(road_dns, by = "ID", all.x = TRUE) %>%
@@ -832,6 +843,7 @@ biomes <- terra::vect(f_bfullinfo) %>%
 #> Correct species richness estimates for sampling bias
 
 biomes$speciesRichnessBa[which(biomes$speciesRichnessBa > 1e5)] <- NA
+biomes$clusterRichnessBa[which(biomes$clusterRichnessBa > 1e5)] <- NA
 
 df_fit <- as.data.frame(biomes) %>%
   dplyr::filter(log_SpeciesRichness > log(100))
@@ -1371,6 +1383,9 @@ if (!file.exists(f_out_gist)) {
 }
 
 df_species_patches <- readRDS(f_out_gist)
+n_species <- length(unique(df_species_patches$Species))
+
+cat("\nUsing", n_species, "species.\n")
 
 
 #>=============================================================================<
@@ -1641,20 +1656,27 @@ save_figure(
 #-------------------------------------------------------------------------------
 # Plot boxplots
 metrics <- c(
-  "max_lowland_1e3km2",
+  "max_total_area_1e3km2",
+  #"max_lowland_1e3km2",
   "max_focalECA",
   #"max_richness",
+  #"max_cluster_richness",
   #"max_grichness",
   "max_crichness"
 )
 
 boxplot_data <- merged %>%
   dplyr::select(
-    Species, Status, lowland_area_km2, speciesRichnessBa, focalECA,
-    logCorrectedSR, gift_nat_centroid
+    Species, Status, total_area_km2, lowland_area_km2, speciesRichnessBa,
+    focalECA, logCorrectedSR, gift_nat_centroid, clusterRichnessBa
   ) %>%
   dplyr::group_by(Species, Status) %>%
   dplyr::summarise(
+    max_total_area_km2 = if(
+      all(is.na(total_area_km2))
+    ) NA else max(
+      total_area_km2, na.rm = TRUE
+    ),
     max_lowland_km2 = if(
       all(is.na(lowland_area_km2))
     ) NA else max(
@@ -1665,6 +1687,11 @@ boxplot_data <- merged %>%
     ) NA else max(
       speciesRichnessBa, na.rm = TRUE
     ),
+    max_cluster_richness = if(
+        all(is.na(clusterRichnessBa))
+      ) NA else max(
+        clusterRichnessBa, na.rm = TRUE
+      ),
     max_crichness = if(
       all(is.na(exp(logCorrectedSR)))
     ) NA else max(
@@ -1683,6 +1710,7 @@ boxplot_data <- merged %>%
     .groups = "drop"
   ) %>%
   dplyr::mutate(
+    max_total_area_1e3km2 = max_total_area_km2 / 1e3,
     max_lowland_1e3km2 = max_lowland_km2 / 1e3,
     max_focalECA = max_focalECA_m2 / 1e9
     ) %>%
@@ -1691,9 +1719,9 @@ boxplot_data <- merged %>%
   dplyr::ungroup() %>%
   tidyr::pivot_longer(
     cols = c(
-      max_lowland_1e3km2,
+      max_total_area_1e3km2, max_lowland_1e3km2,
       max_richness, max_crichness, max_grichness,
-      max_focalECA
+      max_focalECA, max_cluster_richness
       ),
     names_to = "Metric",
     values_to = "Value"
@@ -1708,7 +1736,7 @@ boxplot_data <- merged %>%
   dplyr::ungroup() %>%
   dplyr::filter(Metric %in% metrics) %>%
   dplyr::mutate(
-    Metric = factor(Metric)
+    Metric = factor(Metric, levels = metrics)
   ) %>%
   dplyr::select("Species", "Status", "Metric", "Value")
 
@@ -1808,10 +1836,12 @@ gg_area <- ggplot2::ggplot(
     ~ Metric, scales = "free_y", nrow = 1,
     labeller = as_labeller(
       c(
+        "max_total_area_1e3km2" = "Maximum Patch Area",
         "max_lowland_1e3km2" = "Maximum Lowland Area",
         "max_richness" = "Maximum Species Richness",
         "max_focalECA" = "Maximum Connected Area",
-        "max_crichness" = "Maximum Species Richness"
+        "max_crichness" = "Maximum Species Richness",
+        "max_cluster_richness" = "Maximum Cluster Species Richness"
       )
     )
   ) +
@@ -1880,7 +1910,7 @@ labels_map <- data.frame(
 )
 
 labels_boxplot <- data.frame(
-  Metric = levels(boxplot_data$Metric),
+  Metric = factor(metrics, levels = levels(boxplot_data$Metric)),
   Status = sort(boxplot_data$Status)[1:length(levels(boxplot_data$Metric))],
   label = letters[
     1:length(levels(boxplot_data$Metric)) + length(unique(polygons_sf$Status))
@@ -1941,11 +1971,11 @@ save_figure_data(
     "Category of potentially invasive species. Donor: Species native to the patch and introduced elsewhere. Receiver: Species not native to the patch.",
     "Metric",
     "Metric summarised across all native (Donor) and non-native (Receiver) occupied patches of the species. Descriptions below.",
-    "  max_lowland_1e3km2",
-    "Maximum area across occupied biome patches after removal of mountains in 1000 km2.",
-    "  max_crichness",
+    "  max_total_area_1e3km2",
     "Maximum corrected species richnes across occupied biome patches.",
-    "  max_focalECA", "Maximum connected area across occupied biome patches in 1000 km2."
+    "  max_focalECA", "Maximum connected area across occupied biome patches in 1000 km2.",
+    "Maximum area across occupied biome patches in 1000 km2.",
+    "  max_crichness"
     )
   )
 
