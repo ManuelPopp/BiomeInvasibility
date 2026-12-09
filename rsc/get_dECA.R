@@ -38,6 +38,54 @@ dist_mat <- biomes_sub %>%
 # Get areas
 areas <- terra::expanse(biomes_sub, unit = "m")
 
+# Compute connectedness of each patch (distance-weighted area of neighbour patches)
+alphas <- c(
+  0.50 / 1e8,
+  0.75 / 1e8,
+  1.00 / 1e8,
+  1.25 / 1e8,
+  0.50 / 1e7,
+  0.75 / 1e7,
+  1.00 / 1e7,
+  1.25 / 1e7,
+  0.50 / 1e6,
+  0.67 / 1e6,
+  0.75 / 1e6,
+  1.00 / 1e6,
+  2.50 / 1e6,
+  5.00 / 1e6,
+  7.50 / 1e6,
+  1.00 / 1e5
+)
+
+halbdist_min <- -log(0.5) / max(alphas)
+halbdist_max <- -log(0.5) / min(alphas)
+
+cat(
+  "\n Contribution of 50 % at discances of",
+  round(halbdist_min / 1e3), "to",
+  round(halbdist_max / 1e3), "km."
+  )
+
+# Compute distance-weighted area of neighbouring patches
+get_connectedness <- function(alpha) {
+  sapply(
+    seq_along(areas),
+    function(i) {
+      sum(areas[-i] * exp(-dist_mat[i, -i] * alpha))
+    }
+  )
+}
+
+# Compute connectedness with various values for alpha
+connectedness <- sapply(alphas, get_connectedness) %>%
+  as.data.frame()
+
+names(connectedness) <- paste0(
+  "connectedness_alpha_",
+  sub(".", "_", sub("-", "m", format(alphas, scientific = TRUE)), fixed = TRUE)
+  )
+
 # Define connectivity (exponential decay)
 alpha <- 0.67 / 1e6
 p_matrix <- exp(-dist_mat * alpha)
@@ -49,44 +97,11 @@ get_deca_i <- function(i) {
   areas_sub <- areas[-i]
   p_sub <- p_matrix[-i, -i]
   ECA_sub <- sqrt(sum(outer(areas_sub, areas_sub) * p_sub))
-  
+
   return(ECA_full - ECA_sub)
 }
 
 dECA <- sapply(seq_len(length(areas)), get_deca_i)
-
-# Compute connectedness of each patch (distance-weighted area of neighbour patches)
-patch_connectedness <- sapply(
-  seq_along(areas),
-  function(i) {
-    sum(areas[-i] * exp(-dist_mat[i, -i] * alpha))
-    }
-  )
-
-# Compute connectedness with alternative values for alpha
-alpha_low <- 0.5 / 1e6
-patch_connectedness_low <- sapply(
-  seq_along(areas),
-  function(i) {
-    sum(areas[-i] * exp(-dist_mat[i, -i] * alpha_low))
-  }
-)
-
-alpha_high <- 1 / 1e6
-patch_connectedness_high <- sapply(
-  seq_along(areas),
-  function(i) {
-    sum(areas[-i] * exp(-dist_mat[i, -i] * alpha_high))
-  }
-)
-
-alpha_max <- 1.3 / 1e6
-patch_connectedness_highest <- sapply(
-  seq_along(areas),
-  function(i) {
-    sum(areas[-i] * exp(-dist_mat[i, -i] * alpha_max))
-  }
-)
 
 # Assign clusters based on a distance threshold
 f <- 0.5
@@ -111,13 +126,12 @@ for (cl in unique(clusters)) {
 dECA_df <- data.frame(
   ID = biomes_sub$ID,
   dECA = dECA,
-  connectedness = patch_connectedness,
-  connectedness_low_a = patch_connectedness_low,
-  connectedness_high_a = patch_connectedness_high,
-  connectedness_highest_a = patch_connectedness_highest,
   clusterECA = clECA,
   cluster = clusters
-)
+) %>%
+  dplyr::bind_cols(
+    as.data.frame(connectedness)
+  )
 
 write.csv(
   dECA_df,

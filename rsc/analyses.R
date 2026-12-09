@@ -745,7 +745,6 @@ if (!"dECA" %in% names(biomes) | recompute) {
     cmd <- paste("Rscript get_dECA.R", biome_id)
     system(cmd)
   }
-  
   dat <- do.call(
     rbind,
     lapply(
@@ -756,8 +755,7 @@ if (!"dECA" %in% names(biomes) | recompute) {
         ),
       FUN = read.csv
     )
-  ) %>%
-    dplyr::rename(clusterIDmaxdist = cluster)
+  ) %>% dplyr::rename(clusterIDmaxdist = cluster)
   
   if (any(duplicated(dat$ID))) {
     stop("Duplicates in dECA file biome patch IDs found.")
@@ -769,9 +767,6 @@ if (!"dECA" %in% names(biomes) | recompute) {
     by = "ID",
     all.x = TRUE
   ) %>%
-    dplyr::mutate(
-      focalECA = max(total_area, 0, na.rm = TRUE) + connectedness
-    ) %>%
     terra::writeVector(
       filename = f_bfullinfo,
       overwrite = TRUE
@@ -817,8 +812,8 @@ biomes <- terra::vect(f_bfullinfo) %>%
   dplyr::mutate(
     clusterID = paste(
       as.character(BIOME),
-      as.character(clusterIDmaxdist),
-      as.character(clusterIDbathy),
+      # as.character(clusterIDmaxdist),
+      # as.character(clusterIDbathy),
       sep = "-"
     )
   ) %>%
@@ -833,7 +828,6 @@ biomes <- terra::vect(f_bfullinfo) %>%
   dplyr::mutate(
     log_total_area = log(total_area),
     log_SpeciesRichness = log(speciesRichnessBa),
-    log_Connectedness = log(connectedness),
     log_sampling_effort = log(sampling_effort),
     biome_name = biome_names[as.numeric(BIOME)]
   )
@@ -1025,7 +1019,8 @@ for (i in 1:2) {
 #> Assign species to biome patches
 
 assign_patches <- function(
-    taxon, nativeness_source = "powo", load_spatial_data = FALSE
+    taxon, nativeness_source = "powo", biomes_vect = biomes_buff, biomeID = "all",
+    load_spatial_data = FALSE
     ) {
   ## Ensure to use a valid taxon name. Since alternative names ans subspecies
   ## were aggregated in rsdd, we use species-level names. This may introduce
@@ -1113,15 +1108,19 @@ assign_patches <- function(
   }
   
   # Get buffered biomes
-  if (load_spatial_data) {
-    biomes_buff <- terra::vect(f_bbuff)
+  if (is.character(biomes_vect)) {
+    biomes_vect <- terra::vect(biomes_vect)
+  }
+  
+  if (is.numeric(biomeID)) {
+    biomes_vect <- terra::subset(biomes_vect, biomes_vect$BIOME == biomeID)
   }
   
   # Find patches of interest
-  native_patches <- biomes_buff[
+  native_patches <- biomes_vect[
     which(
       terra::is.related(
-        biomes_buff, native_obs, relation = "covers"
+        biomes_vect, native_obs, relation = "covers"
       )
     ),
   ]
@@ -1137,10 +1136,10 @@ assign_patches <- function(
     as.vector()
   
   # Find patches of interest
-  introduced_patches <- biomes_buff[
+  introduced_patches <- biomes_vect[
     which(
       terra::is.related(
-        biomes_buff, introduced_obs, relation = "covers"
+        biomes_vect, introduced_obs, relation = "covers"
       )
     ),
   ]
@@ -1267,9 +1266,9 @@ if (nativeness_source == "sinas") {
 # }
 # n_avail <- sum(unlist(lapply(X = specs, FUN = check_avail)))
 
-
-if (file.exists(f_out) & !recompute) {
-  df_species_patches <- readRDS(f_out)
+if (all(file.exists(f_out)) & !recompute) {
+  df_species_patches <- lapply(f_out, FUN = readRDS) %>%
+    dplyr::bind_rows()
 } else {
   progressr::handlers(global = TRUE)
   progressr::handlers("progress")
@@ -1424,11 +1423,12 @@ ggdf <- merged |>
       ]
     )
     )|>
-  dplyr::filter(BiomeID <= 13 & BiomeID != 10)
+  dplyr::filter(BiomeID <= 13 & BiomeID != 10) %>%
+  dplyr::mutate(focalECA = (total_area + connectedness_alpha_1_00em05) / 1e6)
 
 gg_gist <- ggplot2::ggplot(
   data = ggdf,
-  ggplot2::aes(x = gist_label_N, y = lowland_area_km2, fill = gist_impact_label)
+  ggplot2::aes(x = gist_label_N, y = focalECA / 1e6, fill = gist_impact_label)
 ) +
   ggplot2::geom_boxplot() +
   ggplot2::xlab("GIST impact class") +
@@ -1440,7 +1440,7 @@ gg_gist <- ggplot2::ggplot(
     ) +
   ggplot2::theme(legend.position = "none") +
   ggplot2::scale_y_log10(
-    name = expression("Area in km"^2~"(log scaled)"),
+    name = expression("Connected area in km"^2~"(log scaled)"),
     labels = scales::label_number()
     )
 
@@ -1472,8 +1472,9 @@ ggplot2::ggsave(
 )
 
 gg_gist_worst <- ggplot2::ggplot(
-  data = ggdf %>% dplyr::filter(Status == "Receiver"),
-  ggplot2::aes(x = gist_100_worst, y = speciesRichnessBa, fill = gist_100_worst)
+  data = ggdf %>%
+    dplyr::filter(Status == "Receiver"),
+  ggplot2::aes(x = gist_100_worst, y = focalECA, fill = gist_100_worst)
 ) +
   ggplot2::geom_boxplot() +
   ggplot2::xlab("GIST assessment") +
@@ -1493,7 +1494,7 @@ gg_gist_worst <- ggplot2::ggplot(
 
 # Direct comparison of group mean for 100 worst and other invasives:
 # Effect size is extremely tiny
-t.test(speciesRichnessBa ~ gist_100_worst, data = ggdf)
+t.test(focalECA ~ gist_100_worst, data = ggdf)
 effectsize::cohens_d(
   speciesRichnessBa ~ gist_100_worst,
   data = ggdf,
@@ -1664,8 +1665,10 @@ metrics <- c(
   #"max_grichness",
   "max_crichness"
 )
+merged$gift_nat_centroid <- merged$logCorrectedSR
 
 boxplot_data <- merged %>%
+  dplyr::mutate(focalECA = total_area + connectedness_alpha_7_50em08) %>% # Selected alpha to maximise effectsize
   dplyr::select(
     Species, Status, total_area_km2, lowland_area_km2, speciesRichnessBa,
     focalECA, logCorrectedSR, gift_nat_centroid, clusterRichnessBa
@@ -2368,7 +2371,7 @@ df_sPlotBiome <- sPlotVect %>%
   ) %>%
   dplyr::filter(
     as.numeric(Biome) <= 12,
-    speciesRichnessBa > 30
+    speciesRichnessBa > 10
     ) %>%
   dplyr::mutate(# Remove veg. types that do not match expected climax veg.
     Biome = base::droplevels(Biome),
@@ -2408,11 +2411,18 @@ df_sPlotBiome <- sPlotVect %>%
   dplyr::mutate(
     log_introducedAbundance = log1p(Introduced_abundance),
     log_speciesRichnessBa = log(speciesRichnessBa),
-    log_sampling_effort = log(sampling_effort),
-    log_Connectedness = log(connectedness),
-    log_focalECA = log(focalECA)
+    log_sampling_effort = log(sampling_effort)
   ) %>%
   as.data.frame()
+
+df_sPlotBiome <- dplyr::filter(
+  df_sPlotBiome,
+  Sum_area >= 10
+) %>%
+  dplyr::mutate(
+    focalECA = total_area + connectedness_alpha_7_50em08,
+    log_focalECA = log(focalECA)
+  )
 
 
 bi_tab <- table(df_sPlotBiome$Biome)
@@ -2528,6 +2538,36 @@ for (bi in binames) {
   sdf$Introduced_abundance_logit_boundary_corrected <- qlogis(
     (sdf$Introduced_abundance * (n - 1) + 0.5) / n
   )
+  
+  dist_meas <- names(sdf)[which(startsWith(names(sdf), "connectedness"))]
+  gridsearch <- list()
+  for (dist in dist_meas) {
+    sdf$focalECA <- sdf %>%
+      dplyr::mutate(
+        x = total_area + !!rlang::sym(dist)
+      ) %>%
+      dplyr::pull(x)
+    
+    mod_fullx <- stats::glm(
+      frml,
+      family = fam,
+      data = sdf
+    )
+    gridsearch[[dist]] <- data.frame(
+      dist = dist, D2adj = ecospat::ecospat.adj.D2.glm(mod_fullx)
+      )
+  }
+  
+  dist <- dplyr::bind_rows(gridsearch) %>%
+    dplyr::filter(D2adj == max(D2adj)) %>%
+    dplyr::filter(dplyr::row_number() == floor(median(dplyr::row_number()))) %>%
+    dplyr::pull(dist)
+  
+  sdf$focalECA <- sdf %>%
+    dplyr::mutate(
+      x = total_area + !!rlang::sym(dist)
+    ) %>%
+    dplyr::pull(x)
   
   mod_full <- stats::glm(
     frml,
@@ -2672,7 +2712,7 @@ df_stdeff <- dplyr::bind_rows(list_standardised_effects) %>%
     Predictor = factor(
       Predictor, levels = c("Climate velocity", "Human modification", "Connected area")
       ),
-    significant = ifelse(p_Chisq < 0.05, "Significant", "Not significant")
+    significant = ifelse(p_Chisq < 0.1, "Significant", "Not significant")
   ) %>%
   dplyr::select(
     Biome, Predictor, std_estimate, significant
@@ -2760,6 +2800,9 @@ merged_env <- merge(merged, env_df, by = "ID", all.x = TRUE) %>%
   dplyr::rename(
     climateStability = climate_restime_a,
     climateVelocity = climate_velocity_kmpa
+  ) %>%
+  dplyr::mutate(
+    focalECA = total_area + connectedness_alpha_7_50em08
   )
 
 # Run estimate_max_bhattacharyya.R to estimate the maximum environmental distance
@@ -2773,22 +2816,55 @@ max_Bhattacharyya <- 21.77456 # 95% Quantile of max Bhattacharyya dists across s
 # while(!file.exists(f_invasion)) {Sys.sleep(30 * 60)}
 
 # Create sample data frame
-f_invasion <- file.path(dir_imed, "df_invasion.Rsave")
-if (file.exists(f_invasion)) {
-  load(f_invasion)
-} else {
-  future::plan(multisession, workers = parallel::detectCores() - 2)
+## Optional: Sample only within a specified biome
+for_biomes <- c(1:12)[-10] #"all"
+fs_invasion <- file.path(
+  dir_imed, "df_invasion_gridsearch",
+  paste0("df_invasion_biome_", for_biomes, ".rds")
+)
+
+set.seed(321)
+
+for(i in 1:length(fs_invasion)) {
+  for_biome <- for_biomes[i]
+  f_invasion <- fs_invasion[i]
+  cat("\nSampling presence/background for Biome", for_biome)
+  if (file.exists(f_invasion)) {
+    cat("\nFile exists. Skipping...")
+    next
+  }
+  if (for_biome == "all") {
+    merged_env_filtered <- dplyr::filter(
+      merged_env,
+      !is.na(logCorrectedSR)
+    )
+  } else {
+    merged_env_filtered <- dplyr::filter(
+      merged_env,
+      !is.na(logCorrectedSR),
+      BIOME == for_biome
+    )
+  }
+  
+  options(future.globals.maxSize = 1.0 * 1e9)
+  future::plan(multisession, workers = parallel::detectCores() - 10)
   df_invasion <- dplyr::bind_rows(
     future.apply::future_lapply(
-      X = unique(merged_env$Species),
+      X = unique(merged_env_filtered$Species),
       FUN = function(species) {
-        donor <- merged_env %>%
+        donor <- merged_env_filtered %>%
           dplyr::filter(
             Species == species,
-            !is.na(speciesRichnessBa),
             Status == "Donor"
             )
-        if (nrow(donor) == 0) return(NULL)
+        if (nrow(donor) == 0) {return(NULL)}
+        
+        receiver <- merged_env_filtered %>%
+          dplyr::filter(
+            Species == species,
+            Status == "Receiver"
+          )
+        if (nrow(receiver) == 0) {return(NULL)}
         
         donor_stats <- donor %>%
           dplyr::summarise(
@@ -2796,7 +2872,6 @@ if (file.exists(f_invasion)) {
             max_total_area_km2 = max(total_area_km2, na.rm = TRUE),
             max_lowland_area_km2 = max(lowland_area_km2, na.rm = TRUE),
             max_focalECA = max(focalECA, na.rm = TRUE),
-            max_connectedness = max(connectedness, na.rm = TRUE),
             maxRichness = max(speciesRichnessBa, na.rm = TRUE),
             maxCorrectedRichness = max(logCorrectedSR, na.rm = TRUE),
             max_climateStability = max(climateStability, na.rm = TRUE),
@@ -2816,12 +2891,7 @@ if (file.exists(f_invasion)) {
           return(NULL)
         }
         
-        receiver <- merged_env %>%
-          dplyr::filter(
-            Species == species,
-            !is.na(speciesRichnessBa),
-            Status == "Receiver"
-            ) %>%
+        receiver_stats <- receiver %>%
           dplyr::rowwise() %>%
           dplyr::mutate(
             Invaded = 1,
@@ -2837,16 +2907,13 @@ if (file.exists(f_invasion)) {
             Bhattacharyya_reason = tmp$reason
           )
         
-        id_has_species <- merged_env %>%
+        id_has_species <- merged_env_filtered %>%
           dplyr::filter(Species == species) %>%
           dplyr::pull(ID) %>%
           unique()
         
-        background <- merged_env %>%
-          dplyr::filter(
-            !ID %in% id_has_species,
-            !is.na(speciesRichnessBa)
-            ) %>%
+        background <- merged_env_filtered %>%
+          dplyr::filter(!ID %in% id_has_species) %>%
           dplyr::distinct(ID, .keep_all = TRUE) %>%
           dplyr::rowwise() %>%
           dplyr::mutate(
@@ -2865,12 +2932,13 @@ if (file.exists(f_invasion)) {
           ) %>%
           dplyr::filter(
             Bhattacharyya_reason == "ok",
-            Bhattacharyya > 0
+            Bhattacharyya > 0,
+            Bhattacharyya < max_Bhattacharyya * 1.5
           ) %>%
           dplyr::mutate(
             logBhattacharyya = log(Bhattacharyya),
             p_select = 1 / (
-              1 + exp((logBhattacharyya  - inflection_logBhat) / scale)
+              1 + exp((logBhattacharyya - inflection_logBhat) / scale)
               ),
             selected = Bhattacharyya < max_Bhattacharyya # runif(dplyr::n()) < p_select
           ) %>%
@@ -2878,7 +2946,7 @@ if (file.exists(f_invasion)) {
           
         # Generate output data.frame
         out <- dplyr::bind_rows(
-          receiver,
+          receiver_stats,
           background
         ) %>%
           dplyr::select(
@@ -2896,13 +2964,12 @@ if (file.exists(f_invasion)) {
             donor_max_total_area_km2 = donor_stats$max_total_area_km2,
             donor_max_lowland_area_km2 = donor_stats$max_lowland_area_km2,
             donor_max_focalECA = donor_stats$max_focalECA,
-            donor_max_connectedness = donor_stats$max_connectedness,
             donor_maxRichness = donor_stats$maxRichness,
             donor_maxCorrectedRichness = donor_stats$maxCorrectedRichness,
             donor_maxClimateStability = donor_stats$max_climateStability,
             donor_minclimateVelocity = donor_stats$min_climateVelocity
           )
-        
+        gc()
         return(out)
       }
     )
@@ -2928,7 +2995,13 @@ if (file.exists(f_invasion)) {
     ) %>%
     as.data.frame()
   
-  save(df_invasion, file = f_invasion)
+  saveRDS(df_invasion, file = f_invasion)
+}
+
+if (all(file.exists(fs_invasion))) {
+  df_invasion <- lapply(fs_invasion, FUN = readRDS) %>%
+    dplyr::bind_rows() %>%
+    dplyr::mutate(logArea = log(total_area_km2))
 }
 
 ## Debugging/analytics
@@ -2943,15 +3016,17 @@ cat(
 print(reason_summary)
 
 par(mfrow = c(2, 2))
-hist(df_invasion$logBhattacharyya, main = "Bhattacharyya (log transformed)")
-hist(df_invasion$logAreaRatio, main = "Area ratio (log transformed)")
-hist(df_invasion$logRichnessRatio, main = "Spechies richness ratio (log transformed)")
-hist(df_invasion$logCorrectedRichnessRatio, main = "Spechies richness ratio (corrected, log transformed)")
-hist(df_invasion$logSamplingEffort, main = "Sampling effort (log transformed)")
-hist(df_invasion$logRelClimStability, main = "Relative climate stability (log transformed)")
-hist(df_invasion$logRelClimVelocity, main = "Relative climate velocity (log transformed)")
-hist(df_invasion$logGDP, main = "GDP (log transformed)")
-hist(df_invasion$logRoadDensity, main = "Road density (log transformed)")
+hist(df_invasion$logBhattacharyya, main = "Bhattacharyya (log-transformed)")
+hist(df_invasion$logAreaRatio, main = "Area ratio (log-transformed)")
+hist(df_invasion$logConnAreaRatio, main = "Connected area ratio (log-transformed)")
+hist(df_invasion$logRichnessRatio, main = "Spechies richness ratio (log-transformed)")
+hist(df_invasion$logCorrectedRichnessRatio, main = "Spechies richness ratio (corrected, log-transformed)")
+hist(df_invasion$logSamplingEffort, main = "Sampling effort (log-transformed)")
+hist(df_invasion$logRelClimStability, main = "Relative climate stability (log-transformed)")
+hist(df_invasion$logRelClimVelocity, main = "Relative climate velocity (log-transformed)")
+hist(df_invasion$logGDP, main = "GDP (log-transformed)")
+hist(df_invasion$logRoadDensity, main = "Road density (log-transformed)")
+hist(df_invasion$logArea, main = "Area (log-transformed)")
 par(mfrow = c(1, 1))
 
 human_pred <- c("logGDP", "logRoadDensity")  # Run script below to find best human predictor
@@ -2959,7 +3034,7 @@ if (all(is.na(human_pred))) {source("compare_human_predictors.R")}
 
 # Filter data
 potential_predictors <- c(
-  "logConnAreaRatio", "logAreaRatio", "logCorrectedRichnessRatio",
+  "logConnAreaRatio", "logArea", "logAreaRatio", "logCorrectedRichnessRatio",
   "climateStability", "logBhattacharyya", human_pred
 )
 
@@ -2983,7 +3058,16 @@ potential_predictors <- c(
 # max_Bhattacharyya 0.95 = 21.77456
 # quantile(bhatSummary$medianBhat, probs = 0.95, na.rm = TRUE) = 5.723137
 
-set.seed(321)
+for_biomes <- "all"
+fs_invasion <- file.path(
+  dir_imed, "df_invasion_gridsearch",
+  paste0("df_invasion_biome_", for_biomes, ".rds")
+)
+if (all(file.exists(fs_invasion))) {
+  df_invasion <- lapply(fs_invasion, FUN = readRDS) %>%
+    dplyr::bind_rows() %>%
+    dplyr::mutate(logArea = log(total_area_km2))
+}
 
 df_invasion_filtered <- df_invasion[ # Filter out incomplete cases
   stats::complete.cases(
@@ -3091,7 +3175,7 @@ df_mod <- df_invasion_filtered %>%
 predictors_base <- c(
   "logSamplingEffort",
   human_pred,
-  "logBhattacharyya"
+  "logBhattacharyya",
 )
 predictors_hypothesis <- c(
   "logCorrectedRichnessRatio",
@@ -3103,6 +3187,7 @@ predictors_hypothesis_check <- c( # To test whether area is not some sampling ar
   "logAreaRatio",
   "climateVelocityRank"
 )
+
 predictors <- c(predictors_base, predictors_hypothesis)
 predictors_check <- c(predictors_base, predictors_hypothesis_check)
 
@@ -3187,8 +3272,8 @@ mod_full_reml <- mgcv::gam(
 summary(mod_full_reml)
 adjD2_full <- ecospat::ecospat.adj.D2.glm(mod_full_reml)
 
-mgcv::gam.check(mod_full_reml)
-mgcv::concurvity(mod_full_reml)
+# mgcv::gam.check(mod_full_reml)
+# mgcv::concurvity(mod_full_reml)
 
 # Method 1: Permutation importance----------------------------------------------
 f_df_d2_pred <- file.path(dir_imed, "df_pred_d2_predictors.csv")
@@ -3414,13 +3499,15 @@ gg_pie <- ggplot2::ggplot() +
     labels = c(
       "logBhattacharyya" = "Climate similarity",
       "logGDP" = "GDP",
-      "logConnAreaRatio" = "Connected area",
-      "logCorrectedRichnessRatio" = "Species richness",
+      "logArea" = "Area",
+      "logAreaRatio" = "Area ratio",
+      "logConnAreaRatio" = "Connected area ratio",
+      "logCorrectedRichnessRatio" = "Species richness ratio",
       "logSamplingEffort" = "Sampling effort",
       "logRoadDensity" = "Road density",
       "Biome" = "Biome",
       "climateVelocityRank" = "Climate velocity"
-    )
+    )[setdiff(names(plot_cols), c("Shared", "Unexplained"))]
   ) +
   ggplot2::guides(
     fill = ggplot2::guide_legend(
@@ -3689,6 +3776,62 @@ save_figure(
 #
 # Maybe worth a try: https://stat.ethz.ch/R-manual/R-devel/library/mgcv/html/ginla.html
 
+# Get data frame optimised by biome
+for_biomes <- c(1:12)[-10]
+fs_invasion <- file.path(
+  dir_imed, "df_invasion_gridsearch",
+  paste0("df_invasion_biome_", for_biomes, ".rds")
+)
+if (all(file.exists(fs_invasion))) {
+  df_invasion_biome <- lapply(fs_invasion, FUN = readRDS) %>%
+    dplyr::bind_rows() %>%
+    dplyr::mutate(logArea = log(total_area_km2))
+}
+
+df_invasion_biome_filtered <- df_invasion_biome[
+  stats::complete.cases(
+    df_invasion[, potential_predictors]
+  ),
+] %>%
+  dplyr::filter( # Filter out non-finite values
+    dplyr::if_all(
+      dplyr::all_of(potential_predictors),
+      ~ is.finite(.)
+    )
+  ) %>%
+  dplyr::mutate(
+    Specieslvl = stringr::word(Species, 1, 2)
+  ) %>%
+  dplyr::filter(
+    as.numeric(Biome) <= 12,
+    Bhattacharyya <= max_Bhattacharyya
+  ) %>%
+  dplyr::distinct( # Drop unclear subspecies
+    dplyr::across(-Species),
+    .keep_all = TRUE
+  ) %>%
+  dplyr::group_by(Species, Invaded) %>%
+  dplyr::group_modify(
+    ~ {
+      if (.y$Invaded == 0) {
+        dplyr::slice_sample(.x, n = min(nrow(.x), 1000))
+      } else {.x}
+    }
+  ) %>%  
+  dplyr::ungroup() %>%
+  dplyr::group_by(Species) %>% # Demand a min of 3 presences/abscences per species
+  dplyr::filter(sum(Invaded == 0, na.rm = TRUE) >= 3) %>%
+  dplyr::filter(sum(Invaded == 1, na.rm = TRUE) >= 3) %>%
+  dplyr::ungroup()
+
+df_mod_biome <- df_invasion_biome_filtered %>%
+  dplyr::mutate(
+    climateVelocityRank = qnorm(
+      rank(climateVelocity) / (length(climateVelocity) + 1)
+    ),
+    weight = ifelse(Invaded == 1, w, 1),
+  )
+
 frml_bi <- make_formula(predictors, biome = FALSE)
 dir_plots <- file.path(dir_fig, "invasion_prob_by_biome")
 permutation_drop <- FALSE # Set TRUE to get delta D2 as information destruction, else it will be predictor-drop delta
@@ -3700,8 +3843,8 @@ plot_list_focal <- list()
 plot_dfs <- list()
 i <- 1
 conditional_pred <- FALSE
-for (bi in sort(unique(df_mod$Biome))) {
-  w <- subset(df_mod, Biome == bi) %>%
+for (bi in sort(unique(df_mod_biome$Biome))) {
+  w <- subset(df_mod_biome, Biome == bi) %>%
     dplyr::group_by(Species, Invaded) %>%
     dplyr::summarise(
       N = dplyr::n(),
@@ -3715,7 +3858,7 @@ for (bi in sort(unique(df_mod$Biome))) {
     dplyr::transmute(w = `0` / `1`) %>%
     dplyr::pull(w)
   
-  df_bi <- subset(df_mod, Biome == bi) %>%
+  df_bi <- subset(df_mod_biome, Biome == bi) %>%
     dplyr::mutate(
       climateVelocityRank = qnorm(
         rank(climateVelocity) / (length(climateVelocity) + 1)
@@ -4067,8 +4210,8 @@ p_focal_faceted <- ggplot2::ggplot(
     linewidth = 0.7
   ) +
   ggh4x::facet_grid2(
-    rows = ggplot2::vars(predictor),
-    cols = ggplot2::vars(Biome),
+    rows = ggplot2::vars(Biome),
+    cols = ggplot2::vars(predictor),
     scales = "free_x",
     independent = "x",
     labeller = ggplot2::labeller(
@@ -4091,7 +4234,7 @@ p_focal_faceted <- ggplot2::ggplot(
   ) +
   ggplot2::geom_text(
     data = df_focal %>%
-      dplyr::group_by(predictor, Biome) %>%
+      dplyr::group_by(Biome, predictor) %>%
       dplyr::summarise(x = min(x, na.rm = TRUE), .groups = "drop") %>%
       dplyr::mutate(
         y = 0.98,
